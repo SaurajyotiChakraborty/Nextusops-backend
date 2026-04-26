@@ -1,0 +1,438 @@
+// NexusOps Cloud - Prisma Schema (Backend API)
+// AI-Powered Hosting & Intelligent Infrastructure Platform
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../node_modules/.prisma/client"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ============================================
+// User Management & Teams
+// ============================================
+
+model User {
+  id        String   @id @default(cuid())
+  clerkId   String   @unique // Clerk user ID
+  email     String   @unique
+  name      String?
+  imageUrl  String?
+  // Notification Preferences
+  notifyDeployments Boolean @default(true)
+  notifyAIOps       Boolean @default(true)
+  
+  // OAuth Provider Connections
+  githubConnected    Boolean @default(false)
+  bitbucketConnected Boolean @default(false)
+  googleConnected    Boolean @default(false)
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  // Relations
+  teamMembers TeamMember[]
+  projects    Project[]
+  connections UserConnection[]
+  notifications Notification[]
+  
+  @@index([clerkId])
+  @@index([email])
+}
+
+// ============================================
+// Notifications
+// ============================================
+
+model Notification {
+  id          String   @id @default(cuid())
+  title       String
+  description String
+  read        Boolean  @default(false)
+  
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  createdAt DateTime @default(now())
+  
+  @@index([userId, read])
+  @@index([userId, createdAt])
+}
+
+model UserConnection {
+  id           String    @id @default(cuid())
+  userId       String
+  provider     String    // 'github' | 'bitbucket'
+  accessToken  String    // OAuth access token
+  refreshToken String?   // OAuth refresh token
+  expiresAt    DateTime?
+  scope        String?   // OAuth scopes granted
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@unique([userId, provider])
+  @@index([userId])
+}
+
+model Team {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  description String?
+  imageUrl    String?
+  
+  // Billing
+  stripeCustomerId String?
+  stripePriceId    String?
+  stripeCurrentPeriodEnd DateTime?
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  // Relations
+  members  TeamMember[]
+  projects Project[]
+  billingRecords BillingRecord[]
+  
+  @@index([slug])
+}
+
+enum TeamRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+model TeamMember {
+  id     String   @id @default(cuid())
+  role   TeamRole @default(MEMBER)
+  
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  teamId String
+  team   Team   @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  
+  joinedAt  DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  @@unique([userId, teamId])
+  @@index([userId])
+  @@index([teamId])
+}
+
+// ============================================
+// Projects & Deployments
+// ============================================
+
+enum Framework {
+  AUTO
+  NEXTJS
+  REACT
+  VUE
+  ANGULAR
+  SVELTE
+  NUXT
+  ASTRO
+  GATSBY
+  REMIX
+  EXPRESS
+  NESTJS
+  FASTIFY
+  DJANGO
+  FLASK
+  LARAVEL
+  RAILS
+  SPRINGBOOT
+  STATIC
+  OTHER
+}
+
+model Project {
+  id          String    @id @default(cuid())
+  name        String
+  description String?
+  
+  // Repository
+  repositoryUrl  String?
+  repositoryType String? // github, bitbucket
+  branch         String  @default("main")
+  
+  // Framework Detection
+  framework      Framework?
+  buildCommand   String?
+  startCommand   String?
+  installCommand String?
+  outputDir      String?
+  
+  // Environment & Resources
+  environmentVariables Json @default("{}")
+  cpuLimit       String?
+  memoryLimit    String?
+  replicas       Int     @default(1)
+  yamlConfig     String? @db.Text
+  
+  // Owner
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  // Team (optional)
+  teamId String?
+  team   Team?   @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  // Relations
+  deployments Deployment[]
+  
+  @@index([userId])
+  @@index([teamId])
+}
+
+enum DeploymentStatus {
+  PENDING
+  QUEUED
+  BUILDING
+  DEPLOYING
+  SUCCESS
+  FAILED
+  CANCELLED
+  ANALYZING
+  FIXING
+  RETRYING
+}
+
+model Deployment {
+  id        String           @id @default(cuid())
+  status    DeploymentStatus @default(PENDING)
+  
+  // Git Info
+  commitSha     String
+  commitMessage String?
+  branch        String
+  
+  // Build Info
+  buildLogs    String?  @db.Text
+  buildTime    Int?     // seconds
+  dockerImage  String?
+  
+  // Container Info
+  containerId   String?
+  containerPort Int?
+  
+  // Deployment Info
+  url          String?
+  deployedAt   DateTime?
+  
+  // AI Auto-Fix & Retry
+  retryCount         Int      @default(0)
+  parentDeploymentId String?
+  parentDeployment   Deployment?  @relation("DeploymentRetryChain", fields: [parentDeploymentId], references: [id])
+  childDeployments   Deployment[] @relation("DeploymentRetryChain")
+  aiFixStatus        String?      // ANALYZING | MODIFYING | VALIDATING | PAUSED | RESOLVED | FAILED
+  aiChatHistory      Json         @default("[]")
+  aiPatchData        Json?        // { rootCause, fix, filesChanged: [{path, before, after}] }
+  
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  // Relations
+  services Service[]
+  logs     Log[]
+  
+  @@index([projectId])
+  @@index([status])
+  @@index([createdAt])
+  @@index([parentDeploymentId])
+}
+
+// ============================================
+// Services & Infrastructure
+// ============================================
+
+enum ServiceType {
+  WEB
+  API
+  DATABASE
+  WORKER
+  CACHE
+  QUEUE
+}
+
+enum ServiceStatus {
+  STARTING
+  RUNNING
+  STOPPED
+  FAILED
+  SCALING
+}
+
+model Service {
+  id          String        @id @default(cuid())
+  name        String
+  type        ServiceType
+  status      ServiceStatus @default(STARTING)
+  
+  // Container Info
+  containerId   String?
+  containerName String?
+  port          Int?
+  
+  // Resources
+  cpuLimit    String? // e.g., "1000m" (1 CPU)
+  memoryLimit String? // e.g., "512Mi"
+  replicas    Int     @default(1)
+  
+  // Network
+  url         String?
+  
+  deploymentId String
+  deployment   Deployment @relation(fields: [deploymentId], references: [id], onDelete: Cascade)
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  // Relations
+  metrics Metric[]
+  logs    Log[]
+  aiRecommendations AIRecommendation[]
+  
+  @@index([deploymentId])
+  @@index([status])
+}
+
+// ============================================
+// Monitoring & Metrics
+// ============================================
+
+model Metric {
+  id        String   @id @default(cuid())
+  
+  // Metric Data
+  cpuUsage      Float?
+  memoryUsage   Float?
+  requestCount  Int?
+  responseTime  Float?
+  errorRate     Float?
+  bandwidth     Float?
+  
+  timestamp DateTime @default(now())
+  
+  serviceId String
+  service   Service @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  
+  @@index([serviceId, timestamp])
+}
+
+enum LogLevel {
+  DEBUG
+  INFO
+  WARN
+  ERROR
+  FATAL
+}
+
+model Log {
+  id        String   @id @default(cuid())
+  level     LogLevel @default(INFO)
+  message   String   @db.Text
+  source    String?
+  metadata  Json?
+  
+  timestamp DateTime @default(now())
+  
+  serviceId String?
+  service   Service? @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  
+  deploymentId String?
+  deployment   Deployment? @relation(fields: [deploymentId], references: [id], onDelete: Cascade)
+  
+  @@index([serviceId, timestamp])
+  @@index([deploymentId, timestamp])
+  @@index([level])
+}
+
+// ============================================
+// AI Ops & Recommendations
+// ============================================
+
+enum RecommendationType {
+  SCALING
+  COST_OPTIMIZATION
+  DOWNTIME_PREVENTION
+  SECURITY
+  PERFORMANCE
+}
+
+enum RiskLevel {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+model AIRecommendation {
+  id          String             @id @default(cuid())
+  type        RecommendationType
+  title       String
+  description String             @db.Text
+  
+  // AI Analysis
+  explanation    String  @db.Text
+  riskLevel      RiskLevel
+  suggestedAction String @db.Text
+  confidenceScore Float
+  
+  // Status
+  implemented Boolean @default(false)
+  dismissed   Boolean @default(false)
+  
+  serviceId String?
+  service   Service? @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  @@index([serviceId])
+  @@index([riskLevel])
+  @@index([implemented])
+}
+
+// ============================================
+// Billing & Cost Management
+// ============================================
+
+model BillingRecord {
+  id     String @id @default(cuid())
+  
+  // Period
+  periodStart DateTime
+  periodEnd   DateTime
+  
+  // Cost
+  amount       Float
+  currency     String @default("usd")
+  
+  // Usage Breakdown
+  usageBreakdown Json
+  
+  // Status
+  paid   Boolean @default(false)
+  paidAt DateTime?
+  
+  teamId String?
+  team   Team?   @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  
+  createdAt DateTime @default(now())
+  
+  @@index([teamId, periodStart])
+  @@index([paid])
+}
